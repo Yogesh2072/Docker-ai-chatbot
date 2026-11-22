@@ -1,0 +1,101 @@
+# Start everything:          docker compose up -d --build
+# Infrastructure only:       docker compose up -d valkey mongodb vector-db
+# Ingest another PDF:        docker compose run --rm ingest python -m ingestion.ingest data/other.pdf
+
+# Settings shared by the api, worker and ingest services.
+# Inside the compose network, services reach each other by service name, not localhost.
+x-app: &app
+  build: .
+  image: chatbot-ai
+  env_file: .env            # OPENAI_API_KEY etc.
+  environment:
+    REDIS_URL: redis://valkey:6379
+    QDRANT_URL: http://vector-db:6333
+    DB_URI: mongodb://admin:admin@mongodb:27017
+
+services:
+    valkey:
+      image: valkey/valkey
+      ports:
+        - "6379:6379"
+      healthcheck:
+        test: ["CMD", "valkey-cli", "ping"]
+        interval: 5s
+        timeout: 3s
+        retries: 10
+
+    mongodb:
+      image: mongo
+      ports:
+        - 27017:27017
+      environment:
+        MONGO_INITDB_ROOT_USERNAME: admin
+        MONGO_INITDB_ROOT_PASSWORD: admin
+      volumes:
+        - mongodb_data:/data/db
+      healthcheck:
+        test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+        interval: 5s
+        timeout: 5s
+        retries: 10
+
+    vector-db:
+      image: qdrant/qdrant
+      ports:
+        - 6333:6333
+      volumes:
+        - qdrant_data:/qdrant/storage   # keep embeddings when the container is recreated
+      healthcheck:
+        # the qdrant image has no curl/wget; open a TCP connection with bash instead
+        test: ["CMD", "bash", "-c", ":> /dev/tcp/127.0.0.1/6333"]
+        interval: 5s
+        timeout: 3s
+        retries: 10
+
+    # One-shot job: embeds data/nodejs.pdf into Qdrant, then exits.
+    # It is idempotent (skips PDFs already embedded), so running it on every `up` is cheap.
+    # The api and worker wait for it, because they need the Qdrant collection to exist.
+    ingest:
+    # "Take all the common settings from x-app and add the API-specific configuration."
+      <<: *app
+      command: ["python", "-m", "ingestion.ingest"]
+      volumes:
+        - ./data:/app/data:ro
+      depends_on:
+        vector-db:
+          condition: service_healthy
+
+    worker:
+      <<: *app
+      command: ["rq", "worker", "--url", "redis://valkey:6379"]
+      restart: unless-stopped
+      depends_on:
+        valkey:
+          condition: service_healthy
+        mongodb:
+          condition: service_healthy
+        ingest:
+          condition: service_completed_successfully
+
+    api:
+      <<: *app
+      command: ["python", "-m", "rag_queue.main"]
+      environment:
+        REDIS_URL: redis://valkey:6379
+        QDRANT_URL: http://vector-db:6333
+        DB_URI: mongodb://admin:admin@mongodb:27017
+        API_HOST: 0.0.0.0     # listen outside the container, not just on its loopback
+      ports:
+        - "8001:8001"
+      restart: unless-stopped
+      depends_on:
+        valkey:
+          condition: service_healthy
+        mongodb:
+          condition: service_healthy
+        ingest:
+          condition: service_completed_successfully
+
+volumes:
+  mongodb_data:
+  qdrant_data:

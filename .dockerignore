@@ -1,0 +1,22 @@
+# Secrets: passed in at runtime via env_file, never baked into the image
+.env
+.env.*
+!.env.example
+
+# PDFs are mounted into the ingest container instead of copied into the image
+data/
+
+# Not needed in the image
+.git
+.gitignore
+.vscode
+.idea
+.venv
+venv
+__pycache__
+*.py[cod]
+*.log
+.DS_Store
+Dockerfile
+docker-compose.yml
+README.md
