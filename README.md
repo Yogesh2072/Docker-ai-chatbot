@@ -7,7 +7,7 @@ User queries are sent to a FastAPI server, queued with RQ, and processed by a ba
 ## Architecture
 
 ```
-PDF (data/) ──► ingestion/ingest.py ──► chunks + embeddings ──► Qdrant
+PDF (data/) ──► ingestion/ingest.py ──► chunks + embeddings ──► Qdrant Vector Database
 
 Client ──► FastAPI (rag_queue/server.py) ──► Redis queue (RQ) ──► RQ worker
                                                                      │
